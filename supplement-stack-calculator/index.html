@@ -373,9 +373,31 @@ button.generate:disabled { opacity: 0.5; cursor: not-allowed; }
   font-weight: 400;
   margin-top: 2px;
 }
+.copy-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+  margin-bottom: -4px;
+}
+.copy-btn {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  padding: 10px 20px;
+  border-radius: var(--radius);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.copy-btn:hover { opacity: 0.85; }
+.copy-btn.copied {
+  background: var(--strong);
+}
 @media (max-width: 400px) {
   .goals-grid { grid-template-columns: 1fr; }
   body { padding: 12px; }
+  .copy-btn { width: 100%; }
 }
 </style>
 </head>
@@ -415,6 +437,7 @@ button.generate:disabled { opacity: 0.5; cursor: not-allowed; }
     <button class="tab-btn" onclick="switchTab('schedule')">Schedule</button>
     <button class="tab-btn" onclick="switchTab('shopping')">Shopping List</button>
   </div>
+  <div class="copy-bar"><button class="copy-btn" id="copyBtn" onclick="copyPlan()">📋 Copy My Plan</button></div>
   <div id="supplements" class="tab-panel active"></div>
   <div id="schedule" class="tab-panel"></div>
   <div id="shopping" class="tab-panel"></div>
@@ -1079,6 +1102,151 @@ function switchTab(tab) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.getElementById(tab).classList.add('active');
   document.querySelector(`.tab-btn[onclick="switchTab('${tab}')"]`).classList.add('active');
+}
+
+function copyPlan() {
+  const filtered = getFilteredSupplements(currentTier);
+  const weight = currentWeight;
+  const goals = currentGoals;
+  const budget = currentBudget;
+  const tierNames = { foundation: 'Foundation', recommended: 'Recommended', full: 'Full Stack' };
+  const evLabels = { strong: 'Well-Studied', moderate: 'Promising', emerging: 'Early Research' };
+  const goalLabels = goals.map(gid => GOALS.find(g => g.id === gid)?.label || gid);
+  const costs = getTierCosts(currentTier);
+
+  let text = '';
+  text += '═══════════════════════════════════\n';
+  text += '    SUPPLEMENT STACK PLAN\n';
+  text += '═══════════════════════════════════\n\n';
+  text += `Tier: ${tierNames[currentTier]}\n`;
+  text += `Weight: ${weight} lbs\n`;
+  if (budget) text += `Budget: $${budget}/mo\n`;
+  text += `Goals: ${goalLabels.join(', ')}\n`;
+  text += `Estimated cost: $${costs.lo} – $${costs.hi}/mo\n`;
+  text += `Generated: ${new Date().toLocaleDateString()}\n\n`;
+
+  // --- SUPPLEMENTS ---
+  text += '───────────────────────────────────\n';
+  text += '  SUPPLEMENTS (' + filtered.length + ')\n';
+  text += '───────────────────────────────────\n\n';
+
+  filtered.forEach((s, i) => {
+    let dose = s.baseDose;
+    if (s.doseByWeight && s.doseCalc) {
+      dose = s.doseCalc(weight) + ` (based on ${weight} lbs)`;
+    }
+    const matchedGoals = s.goals.filter(g => goals.includes(g));
+    const mgLabels = matchedGoals.map(gid => GOALS.find(g => g.id === gid)?.label || gid);
+
+    text += `${i + 1}. ${s.name}`;
+    if (s.individual) text += ' [Individual — results vary]';
+    text += '\n';
+    text += `   Evidence: ${evLabels[s.evidence] || s.evidence}\n`;
+    text += `   Dose: ${dose}\n`;
+    text += `   Timing: ${s.timing} | ${s.withFood === 'either' ? 'with or without food' : s.withFood}\n`;
+    text += `   Cost: $${s.costRange[0]}-${s.costRange[1]}/mo\n`;
+    text += `   Supports: ${mgLabels.join(', ')}\n`;
+    if (s.frequency) text += `   Frequency: ${s.frequency}\n`;
+    if (s.cycle) text += `   Cycle: ${s.cycle}\n`;
+    if (s.synergy) text += `   Synergy: ${s.synergy}\n`;
+    if (s.conflicts.length) text += `   Conflicts: ${s.conflicts.join(' | ')}\n`;
+    if (s.individualNote) text += `   Note: ${s.individualNote}\n`;
+    text += `   ${s.note}\n\n`;
+  });
+
+  // --- SCHEDULE ---
+  text += '───────────────────────────────────\n';
+  text += '  DAILY SCHEDULE\n';
+  text += '───────────────────────────────────\n\n';
+
+  const slots = {
+    morning_empty: { label: 'Wake-Up — Empty Stomach', context: 'Before breakfast, with water', items: [] },
+    morning: { label: 'Breakfast — With Food', context: 'With your first meal (include some fat)', items: [] },
+    midday: { label: 'Lunch — With Food', context: 'With your midday meal', items: [] },
+    evening: { label: 'Dinner — With Food', context: 'With your evening meal', items: [] },
+    bedtime: { label: 'Bedtime — 30-60min Before Sleep', context: 'As part of wind-down routine', items: [] }
+  };
+
+  filtered.forEach(s => {
+    let dose = s.baseDose;
+    if (s.doseByWeight && s.doseCalc) dose = s.doseCalc(weight);
+    const slot = s.slot || 'morning';
+    if (slots[slot]) slots[slot].items.push({ name: s.name, dose });
+  });
+
+  Object.values(slots).forEach(slot => {
+    if (slot.items.length === 0) return;
+    text += `${slot.label}\n`;
+    text += `  (${slot.context})\n`;
+    slot.items.forEach(i => {
+      text += `  • ${i.name} — ${i.dose}\n`;
+    });
+    text += '\n';
+  });
+
+  const hasIron = filtered.some(s => s.id === 'iron');
+  const hasCalcium = filtered.some(s => s.id === 'calcium');
+  const hasZinc = filtered.some(s => s.id === 'zinc');
+  if (hasIron && (hasCalcium || hasZinc)) {
+    text += 'Conflict handling: Iron is in the morning on an empty stomach,\n';
+    text += 'separated from calcium (midday) and zinc/magnesium (evening)\n';
+    text += 'by 4+ hours.\n\n';
+  }
+
+  // --- SHOPPING LIST ---
+  text += '───────────────────────────────────\n';
+  text += '  SHOPPING LIST\n';
+  text += '───────────────────────────────────\n\n';
+
+  filtered.forEach(s => {
+    if (!s.shopping) return;
+    text += `${s.name}\n`;
+    text += `  Look for: ${s.shopping.lookFor}\n`;
+    text += `  Skip: ${s.shopping.avoid}\n`;
+    if (s.shopping.tip) text += `  Tip: ${s.shopping.tip}\n`;
+    text += '\n';
+  });
+
+  text += 'General tips:\n';
+  text += '• Store brands are often identical to name brands at half the price\n';
+  text += '• Powder forms are much cheaper per serving than capsules\n';
+  text += '• Check the Supplement Facts panel — the front label is marketing\n';
+  text += '• "Proprietary blend" means they\'re hiding doses — usually a red flag\n';
+  text += '• Start one at a time so you know what\'s actually working\n\n';
+
+  // --- DISCLAIMER ---
+  text += '───────────────────────────────────\n';
+  text += 'DISCLAIMER: Not medical advice. This is general information about\n';
+  text += 'OTC supplements based on published research. Consult a healthcare\n';
+  text += 'provider before starting any supplement regimen.\n';
+  text += '───────────────────────────────────\n';
+
+  navigator.clipboard.writeText(text).then(() => {
+    const btn = document.getElementById('copyBtn');
+    btn.textContent = '✓ Copied!';
+    btn.classList.add('copied');
+    setTimeout(() => {
+      btn.textContent = '📋 Copy My Plan';
+      btn.classList.remove('copied');
+    }, 2500);
+  }).catch(() => {
+    // Fallback for older browsers / restrictive contexts
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    const btn = document.getElementById('copyBtn');
+    btn.textContent = '✓ Copied!';
+    btn.classList.add('copied');
+    setTimeout(() => {
+      btn.textContent = '📋 Copy My Plan';
+      btn.classList.remove('copied');
+    }, 2500);
+  });
 }
 </script>
 </body>
